@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Happy Name Day Aďka</title>
+<style>
+  html, body { margin: 0; background: #050505; }
+  main { display: flex; justify-content: center; padding: 12px 16px; }
+  canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100dvh - 24px); cursor: pointer; }
+</style>
+</head>
+<body>
+<main><canvas id="c" width="1080" height="1920" aria-label="A butterfly builds a rotating bouquet of lilies and roses out of letters, then the text happy name day Aďka appears"></canvas></main>
+<script>
+"use strict";
+const W = 1080, H = 1920, FONT = 'bold 10px Consolas, "Courier New", Menlo, monospace', FILL = 0.42;
+const SPIN = 0.42;
+const DIST = 16, FOCAL = 2200, TILT = 0.38, PAN = 2.5, STEP = 0.034, TAU = Math.PI * 2;
+
+const canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
+ctx.font = FONT;
+const CW = Math.round(ctx.measureText("0").width) || 6, CH = 10;
+const COLS = Math.ceil(W / CW), ROWS = Math.ceil(H / CH);
+
+function mulberry32(a) {
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(2024);
+
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => mul(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1));
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const tri = x => Math.abs((((x % 1) + 1) % 1) * 2 - 1);
+const dirOf = (polar, az) => [Math.sin(polar) * Math.sin(az), Math.cos(polar), Math.sin(polar) * Math.cos(az)];
+const angle = (a, b) => Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1));
+function interp(x, xs, ys) {
+  if (x <= xs[0]) return ys[0];
+  for (let i = 1; i < xs.length; i++)
+    if (x <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+  return ys[ys.length - 1];
+}
+function basis(axis) {
+  const u = unit(cross(Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], axis));
+  return [u, cross(axis, u)];
+}
+
+const PAPER = 0, RIBBON = 1, LEAF = 2, ROSE = 3, LILY = 4, STAMEN = 5, BLOOM = 6, WING = 7, BODY = 8;
+const STEM = 9, WHEAT = 10, DANDY = 11, SEED = 12;
+const RAMP = " .,:;-=+*xo%#&@";
+const AMBIENT = [0.4, 0.42, 0.22, 0.3, 0.3, 0.35, 0.45, 0.35, 0.25, 0.3, 0.3, 0.35, 0.5];
+const SHINE = [0.08, 0.35, 0.12, 0.05, 0.15, 0.2, 0.1, 0.4, 0.1, 0.1, 0.25, 0.15, 0.1];
+
+const LILY_TIP = [255, 238, 246], LILY_PINK = [238, 70, 150], LILY_DEEP = [196, 10, 96];
+const LILY_THROAT = [190, 220, 96], LILY_SPOT = [110, 0, 40];
+const FILAMENT = [222, 232, 180], ANTHER = [176, 74, 28], STIGMA = [140, 60, 100];
+const BLUSH = [[255, 168, 192], [172, 48, 92]], PALE = [[255, 222, 232], [196, 104, 140]], CREAM = [[252, 236, 205], [140, 95, 60]];
+const PAPER_LIGHT = [250, 172, 198], PAPER_DARK = [140, 50, 90];
+const LEAF_LIGHT = [112, 170, 84], LEAF_DARK = [22, 58, 30];
+const RIB_LIGHT = [255, 251, 242], RIB_DARK = [175, 155, 125];
+const WING_IN = [90, 200, 255], WING_OUT = [28, 92, 224], WING_EDGE = [18, 22, 48], WING_SPOT = [235, 240, 255];
+const BODY_COL = [44, 36, 48], BLOOM_WHITE = [255, 255, 248], BLOOM_CREAM = [255, 240, 214];
+const WHEAT_LIGHT = [245, 200, 90], WHEAT_DARK = [180, 125, 35], STEM_GREEN = [70, 140, 60];
+const DANDY_LIGHT = [255, 212, 40], DANDY_DEEP = [235, 140, 10], SEED_WHITE = [250, 250, 245], SEED_HAIR = [130, 130, 122], SEED_CORE = [120, 70, 40];
+
+const C = [0, 0.4, 0], DOME_R = 2.1, DOME_H = 1.45;
+const PAPER_Y = [-5.5, -4.9, -4.5, -4.25, -4.0, -2.6, -1.2, -0.3, 0.35];
+const PAPER_R = [1.0, 0.75, 0.5, 0.42, 0.45, 1.25, 1.95, 2.4, 2.65];
+
+const pts = [], parts = [null];
+let part = 0, partFrom = C, partSize = 1;
+function begin(from, size, center) {
+  parts.push(center);
+  part = parts.length - 1; partFrom = from; partSize = size;
+}
+const put = (p, n, c, m) => pts.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], m, part,
+  part ? Math.hypot(p[0] - partFrom[0], p[1] - partFrom[1], p[2] - partFrom[2]) / partSize : 0);
+
+function surface(lenU, lenV, f, color, m, sink = put) {
+  const nu = Math.max(2, Math.ceil(lenU / STEP)), nv = Math.max(2, Math.ceil(lenV / STEP)), e = 1e-3;
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const u = clamp((i + rand() - 0.5) / (nu - 1), 0, 1), v = clamp((j + rand() - 0.5) / (nv - 1), 0, 1);
+    const p = f(u, v), c = color(u, v, p);
+    if (!c) continue;
+    const du = sub(f(Math.min(u + e, 1), v), f(Math.max(u - e, 0), v));
+    const dv = sub(f(u, Math.min(v + e, 1)), f(u, Math.max(v - e, 0)));
+    sink(p, unit(cross(du, dv)), c, m);
+  }
+}
+
+function ellipsoid(c, r, col, m, sink = put) {
+  const big = Math.max(r[0], r[1], r[2]);
+  surface(TAU * big, Math.PI * big, (u, v) => {
+    const s = Math.sin(Math.PI * v);
+    return [c[0] + r[0] * s * Math.sin(TAU * u), c[1] + r[1] * Math.cos(Math.PI * v), c[2] + r[2] * s * Math.cos(TAU * u)];
+  }, () => col, m, sink);
+}
+
+function line(curve, len, col, m, n) {
+  const k = Math.max(2, Math.ceil(len / (STEP * 0.6)));
+  for (let i = 0; i <= k; i++) put(curve(i / k), n, col, m);
+}
+
+function strip(curve, len, width, notch) {
+  surface(len, width, (s, w) => {
+    const tangent = sub(curve(Math.min(s + 0.01, 1)), curve(Math.max(s - 0.01, 0)));
+    return add(curve(s), mul(unit(cross(tangent, [0, 0, 1])), (w - 0.5) * width));
+  }, (s, w) => notch && s > 0.9 && Math.abs(w - 0.5) < (s - 0.9) * 5 ? null
+    : mix(RIB_DARK, RIB_LIGHT, 0.45 + 0.55 * Math.sin(Math.PI * w) * (0.8 + 0.2 * Math.sin(9 * s))), RIBBON);
+}
+
+function paper() {
+  const top = u => 0.25 + 0.6 * tri(u * 5) ** 3, bottom = u => -5.5 - 0.15 * tri(u * 9);
+  surface(TAU * 2.9, 7.6, (u, v) => {
+    const y = bottom(u) + (top(u) - bottom(u)) * v;
+    const flare = 0.16 * tri(u * 5) ** 2 * smooth(-2.8, 0.3, y) + 0.05 * tri(u * 15) * smooth(-3.8, -2.8, y)
+                + 0.15 * tri(u * 9) * smooth(-4.6, -5.5, y);
+    const r = interp(y, PAPER_Y, PAPER_R) * (1 + flare);
+    return [r * Math.sin(TAU * u), y, r * Math.cos(TAU * u)];
+  }, (u, v, p) => {
+    if (rand() > Math.hypot(p[0], p[2]) / 2.9 + 0.1) return null;
+    const fold = tri(u * 15) < 0.07 ? 0.6 : 1;
+    return mul(mix(PAPER_DARK, PAPER_LIGHT, clamp(0.35 + 0.3 * tri(u * 5) + 0.15 * tri(u * 15) + 0.25 * v, 0, 1)), fold);
+  }, PAPER);
+}
+
+function ribbon() {
+  const neck = y => interp(y, PAPER_Y, PAPER_R) + 0.05;
+  surface(TAU * 0.55, 0.34, (u, v) => {
+    const y = -4.43 + 0.34 * v, r = neck(y) + 0.03 * Math.sin(Math.PI * v);
+    return [r * Math.sin(TAU * u), y, r * Math.cos(TAU * u)];
+  }, (u, v) => mix(RIB_DARK, RIB_LIGHT, clamp(0.4 + 0.4 * tri(u * 7 + v * 1.2) + 0.2 * Math.sin(Math.PI * v), 0, 1)), RIBBON);
+  const knot = [0, -4.26, neck(-4.26) + 0.08];
+  for (const sg of [-1, 1]) {
+    strip(s => add(knot, [sg * 0.78 * (1 - Math.cos(TAU * s)) / 2, 0.42 * Math.sin(TAU * s), 0.15 * Math.sin(Math.PI * s)]), 2.0, 0.17);
+    strip(s => add(knot, [sg * (0.12 * s + 0.22 * s * s), -1.6 * s, 0.85 * s]), 1.9, 0.14, true);
+  }
+  ellipsoid(add(knot, [0, 0, 0.04]), [0.13, 0.15, 0.1], RIB_LIGHT, RIBBON);
+}
+
+const dome = (d, lift = 0) => {
+  const n = unit([d[0] / DOME_R, d[1] / DOME_H, d[2] / DOME_R]);
+  return [add(add(C, [d[0] * DOME_R, d[1] * DOME_H, d[2] * DOME_R]), mul(n, lift)), n];
+};
+
+function leaf(dir, len, wid, teeth) {
+  const [base, out] = dome(dir), side = unit(cross([0, 1, 0], out)), lift = cross(out, side);
+  surface(len, 2 * wid, (s, w) => {
+    w = 2 * w - 1;
+    const half = wid * Math.sin(Math.PI * s ** 0.85) ** 0.9 * (teeth ? 0.55 + 0.45 * tri(s * 7) : 1);
+    const c = add(base, add(mul(out, len * s), [0, -0.35 * len * s * s, 0]));
+    return add(c, add(mul(side, w * half), mul(lift, 0.18 * half * Math.abs(w))));
+  }, (s, w) => {
+    w = Math.abs(2 * w - 1);
+    return mix(LEAF_DARK, LEAF_LIGHT, clamp(0.2 + 0.5 * s * (1 - w) + (w < 0.07 ? 0.35 : 0), 0, 1));
+  }, LEAF);
+}
+
+function greenery() {
+  surface(TAU * DOME_R, 3.6, (u, v) => dome(dirOf(1.95 * v, TAU * u))[0],
+          () => mix(LEAF_DARK, LEAF_LIGHT, 0.05 + 0.2 * rand()), LEAF);
+  for (let k = 0; k < 14; k++) {
+    const teeth = k % 2;
+    leaf(dirOf(1.4 + 0.15 * rand(), (k + 0.5 * rand()) * TAU / 14), teeth ? 1.4 + 0.2 * rand() : 0.9 + 0.2 * rand(), 0.28 + 0.06 * rand(), teeth);
+  }
+}
+
+function lily(dir, spin, size) {
+  const [base, d] = dome(dir, -0.1), [u, v] = basis(d), steps = 40;
+  const bend = s => 0.45 + 1.55 * s ** 1.5;
+  begin(base, size * 1.35, add(base, mul(d, 0.6)));
+  for (let k = 0; k < 6; k++) {
+    const phi = spin + k * TAU / 6, sepal = k % 2;
+    const rad = add(mul(u, Math.cos(phi)), mul(v, Math.sin(phi))), side = add(mul(u, -Math.sin(phi)), mul(v, Math.cos(phi)));
+    const len = size * (sepal ? 1.25 : 1.35), wid = size * (sepal ? 0.27 : 0.36);
+    const out = [0], up = [0];
+    for (let i = 1; i <= steps; i++) {
+      out.push(out[i - 1] + Math.sin(bend(i / steps)) * len / steps);
+      up.push(up[i - 1] + Math.cos(bend(i / steps)) * len / steps);
+    }
+    const at = (arr, s) => { const x = s * steps, i = Math.min(steps - 1, x | 0); return arr[i] + (arr[i + 1] - arr[i]) * (x - i); };
+    surface(len, 2 * wid, (s, w) => {
+      w = 2 * w - 1;
+      const th = bend(s), half = wid * Math.sin(Math.PI * Math.min(1, s * 1.05) ** 0.7) * (1 + 0.06 * Math.sin(26 * s));
+      const face = add(mul(rad, -Math.cos(th)), mul(d, Math.sin(th)));
+      const center = add(base, add(mul(rad, at(out, s)), mul(d, at(up, s))));
+      return add(center, add(mul(side, w * half), mul(face, 0.3 * half * w * w)));
+    }, (s, w) => {
+      w = Math.abs(2 * w - 1);
+      let c = mix(LILY_PINK, LILY_TIP, clamp(smooth(0.6, 1, w) + 0.7 * smooth(0.8, 1, s), 0, 1));
+      c = mix(c, LILY_DEEP, 0.8 * Math.exp(-((w / 0.4) ** 2)) * smooth(0.95, 0.25, s));
+      c = mix(c, LILY_THROAT, smooth(0.2, 0.03, s));
+      return s > 0.12 && s < 0.7 && w < 0.7 && rand() < 0.08 ? LILY_SPOT : c;
+    }, LILY);
+  }
+  for (let k = 0; k < 6; k++) {
+    const phi = spin + (k + 0.5) * TAU / 6, rad = add(mul(u, Math.cos(phi)), mul(v, Math.sin(phi)));
+    const curve = s => add(base, add(mul(d, size * (0.05 + 0.7 * s)), mul(rad, size * 0.32 * s ** 1.5)));
+    line(curve, size * 0.8, FILAMENT, STAMEN, d);
+    ellipsoid(curve(1), [0.05 * size, 0.05 * size, 0.05 * size], ANTHER, STAMEN);
+  }
+  const pistil = s => add(base, mul(d, size * 0.85 * s));
+  line(pistil, size * 0.85, FILAMENT, STAMEN, d);
+  ellipsoid(pistil(1), [0.05, 0.05, 0.05], STIGMA, STAMEN);
+  part = 0;
+}
+
+function rose(dir, spin, [light, dark]) {
+  const [base, d] = dome(dir, 0.05), [u, v] = basis(d), R = 0.65, count = 15;
+  begin(base, 0.75, base);
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1), psi = spin + i * 2.4, span = 1.0 + 1.4 * t;
+    const lean = 0.12 + 1.15 * t ** 1.3, len = R * (0.6 + 0.45 * t), r0 = 0.02 + 0.12 * R * t;
+    surface(span * (r0 + len * 0.6), len, (a, h) => {
+      a = 2 * a - 1;
+      const hh = h * (1 - 0.2 * a * a), ang = psi + a * span / 2;
+      const radial = (r0 + len * hh * Math.sin(lean) + 0.22 * len * t * smooth(0.6, 1, hh)) * (1 - 0.1 * a * a);
+      const axial = len * hh * Math.cos(lean) - 0.12 * len * t * smooth(0.65, 1, hh);
+      return add(base, add(mul(d, axial), add(mul(u, radial * Math.cos(ang)), mul(v, radial * Math.sin(ang)))));
+    }, (a, h) => mul(mix(dark, light, clamp(0.3 + 0.7 * h ** 0.6, 0, 1)), (0.7 + 0.3 * t) * (0.85 + 0.15 * ((i * 0.618) % 1))), ROSE);
+  }
+  part = 0;
+}
+
+function sprig(dir) {
+  const [base, d] = dome(dir, 0.05), [u, v] = basis(d);
+  begin(base, 0.6, base);
+  for (let i = 0; i < 16; i++) {
+    const q = add(base, add(mul(d, 0.05 + 0.4 * rand()), add(mul(u, 0.4 * (rand() - 0.5)), mul(v, 0.4 * (rand() - 0.5)))));
+    ellipsoid(q, [0.04, 0.04, 0.04], rand() < 0.3 ? BLOOM_CREAM : BLOOM_WHITE, BLOOM);
+  }
+  part = 0;
+}
+
+function wheat(dir) {
+  const [base, d] = dome(dir, -0.15), [u, v] = basis(d);
+  begin(base, 1.5, add(base, mul(d, 0.8)));
+  line(s => add(base, mul(d, 0.45 * s)), 0.45, WHEAT_DARK, STEM, d);
+  for (let k = 0; k < 13; k++) {
+    const at = add(base, mul(d, 0.45 + 0.08 * k)), out = add(mul(u, Math.cos(k * 2.4)), mul(v, Math.sin(k * 2.4)));
+    const size = 0.075 * (1 - 0.4 * k / 12);
+    ellipsoid(add(at, mul(out, size)), [size, size * 1.4, size], mix(WHEAT_DARK, WHEAT_LIGHT, 0.4 + 0.6 * rand()), WHEAT);
+  }
+  part = 0;
+}
+
+function dandelion(dir) {
+  const [top, d] = dome(dir, 0.3), [u, v] = basis(d), R = 0.42;
+  begin(sub(top, mul(d, 0.3)), 0.75, top);
+  line(s => add(top, mul(d, -0.3 * (1 - s))), 0.3, STEM_GREEN, STEM, d);
+  surface(TAU * R, R, (a, r) => {
+    const rr = R * r * (0.9 + 0.1 * tri(a * 16));
+    return add(top, add(mul(d, 0.12 * (1 - r * r)), add(mul(u, rr * Math.cos(TAU * a)), mul(v, rr * Math.sin(TAU * a)))));
+  }, (a, r) => mul(mix(DANDY_DEEP, DANDY_LIGHT, clamp(0.3 + 0.7 * r, 0, 1)), 0.8 + 0.2 * tri(a * 28)), DANDY);
+  part = 0;
+}
+
+function puff(dir) {
+  const [top] = dome(dir, 0.5), R = 0.45;
+  begin(top, R, top);
+  ellipsoid(top, [0.09, 0.09, 0.09], SEED_CORE, STEM);
+  for (let i = 0; i < 60; i++) {
+    const y = 1 - 2 * (i + 0.5) / 60, ring = Math.sqrt(1 - y * y), a = i * 2.39996, n = [ring * Math.sin(a), y, ring * Math.cos(a)];
+    line(s => add(top, mul(n, R * (0.6 + 0.4 * s))), R * 0.4, SEED_HAIR, SEED, n);
+    ellipsoid(add(top, mul(n, R)), [0.04, 0.04, 0.04], SEED_WHITE, SEED);
+  }
+  part = 0;
+}
+
+function bouquet() {
+  const lilies = [0, 1, 2].map(k => dirOf(0.38, k * TAU / 3 + 0.3)), roses = [], sprigs = [];
+  for (let k = 0; k < 7; k++) lilies.push(dirOf(1.1 + 0.1 * (rand() - 0.5), (k + 0.2 * (rand() - 0.5)) * TAU / 7));
+  const far = (d, list, min) => list.every(o => angle(d, o) > min);
+  for (let i = 0; i < 600; i++) {
+    const y = 1 - 2 * (i + 0.5) / 600, ring = Math.sqrt(1 - y * y), a = i * 2.39996;
+    if (y < 0.02) break;
+    const d = [ring * Math.sin(a), y, ring * Math.cos(a)];
+    if (far(d, lilies, 0.5) && far(d, roses, 0.45)) roses.push(d);
+    else if (far(d, lilies, 0.3) && far(d, roses, 0.25) && far(d, sprigs, 0.3)) sprigs.push(d);
+  }
+  greenery();
+  lilies.forEach(d => lily(d, TAU * rand(), 1.15 + 0.15 * rand()));
+  roses.forEach((d, i) => i % 7 === 3 ? dandelion(d) : i % 7 === 6 ? puff(d) : rose(d, TAU * rand(), [BLUSH, PALE, CREAM][(rand() * 3) | 0]));
+  sprigs.forEach(sprig);
+  [[0.7, 0.9], [0.75, 3.0], [0.65, 5.1]].forEach(([p, a]) => wheat(dirOf(p, a)));
+  paper();
+  ribbon();
+}
+
+const fly = [];
+function butterfly() {
+  const sink = side => (p, n, c, m) => fly.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], m, side);
+  const oval = (x, z, cx, cz, a, b, rot) => {
+    const dx = x - cx, dz = z - cz, c = Math.cos(rot), s = Math.sin(rot);
+    return Math.hypot((dx * c + dz * s) / a, (dz * c - dx * s) / b);
+  };
+  const s = 0.02;
+  for (let x = 0.02; x <= 0.95; x += s) for (let z = -0.55; z <= 0.7; z += s) {
+    const px = x + s * (rand() - 0.5), pz = z + s * (rand() - 0.5);
+    const q = Math.min(oval(px, pz, 0.42, 0.2, 0.46, 0.25, 0.45), oval(px, pz, 0.3, -0.17, 0.32, 0.23, -0.55));
+    if (q > 1) continue;
+    let c = mix(WING_IN, WING_OUT, Math.min(1, Math.hypot(px, pz) / 0.85));
+    if (q > 0.78) c = q > 0.84 && q < 0.95 && rand() < 0.18 ? WING_SPOT : WING_EDGE;
+    for (const side of [-1, 1]) sink(side)([px, 0, pz], [0, 1, 0], c, WING);
+  }
+  ellipsoid([0, 0, 0.02], [0.05, 0.05, 0.32], BODY_COL, BODY, sink(0));
+  for (const side of [-1, 1]) for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    sink(0)([side * 0.14 * t, 0.06 * t, 0.32 + 0.32 * t], [0, 1, 0], BODY_COL, BODY);
+  }
+}
+
+bouquet();
+butterfly();
+const P = Float32Array.from(pts), N = pts.length / 12;
+const JIT = Float32Array.from({ length: N }, () => 0.3 * rand());
+const FLY = Float32Array.from(fly), FN = fly.length / 11;
+const FX = new Float32Array(FN), FY = new Float32Array(FN), FZ = new Float32Array(FN);
+const FNX = new Float32Array(FN), FNY = new Float32Array(FN), FNZ = new Float32Array(FN);
+const ZB = new Float32Array(COLS * ROWS), WHO = new Int32Array(COLS * ROWS);
+const LIGHT = unit([-0.45, 0.65, 0.6]), HALF = unit([LIGHT[0], LIGHT[1], LIGHT[2] + 1]);
+const CT = Math.cos(TILT), ST = Math.sin(TILT);
+
+const FLY_SPEED = 3.3, ORBIT_H = 2.3, ORBIT_RX = 2.6, ORBIT_RZ = 3, ORBIT_W = FLY_SPEED / 2.8;
+const orbitPt = (a, h = ORBIT_H) => [ORBIT_RX * Math.sin(a), h, ORBIT_RZ * Math.cos(a)];
+function toScreen(p) {
+  const y = p[1] * CT - p[2] * ST, s = FOCAL / (DIST - p[1] * ST - p[2] * CT);
+  return [W / 2 + p[0] * s, H / 2 - (y + PAN) * s];
+}
+function fromScreen(sx, sy, zv = 2.2) {
+  const d = DIST - zv, xv = (sx - W / 2) * d / FOCAL, yv = (H / 2 - sy) * d / FOCAL - PAN;
+  return [xv, yv * CT + zv * ST, zv * CT - yv * ST];
+}
+function catmull(p0, p1, p2, p3, t) {
+  const t2 = t * t, t3 = t2 * t;
+  return [0, 1, 2].map(k => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2
+                                   + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t3));
+}
+
+const ROUTE = [], MARK = {}, A_END = 1.2;
+{
+  const A0 = -2.2, A1 = 3.4, start = [-5.2, -7.0, 2.2];
+  const helix = u => {
+    const h = -6.0 + (ORBIT_H + 6.0) * u, r = interp(h, PAPER_Y, PAPER_R), a = A0 + (A1 - A0) * u;
+    return [clamp(r + 0.75, 1.5, ORBIT_RX) * Math.sin(a), h, clamp(r + 0.95, 1.7, ORBIT_RZ) * Math.cos(a)];
+  };
+  const entry = sub(helix(0), mul(unit(sub(helix(0.01), helix(0))), 2));
+  for (let i = 0; i < 60; i++) {
+    const u = i / 60;
+    ROUTE.push(mix(mix(start, entry, u), mix(entry, helix(0), u), u));
+  }
+  for (let i = 0; i <= 300; i++) ROUTE.push(helix(i / 300));
+  MARK.top = ROUTE.length - 1;
+  const wp = [helix(0.98), helix(1), orbitPt(A1 + 0.8, 1.6), fromScreen(40, 1250),
+              fromScreen(60, 1505), fromScreen(540, 1495), fromScreen(1020, 1505),
+              fromScreen(990, 1650), fromScreen(560, 1790),
+              fromScreen(130, 1690), fromScreen(540, 1700), fromScreen(950, 1690),
+              fromScreen(1010, 1300), orbitPt(A_END - 0.6), orbitPt(A_END), orbitPt(A_END + 0.6)];
+  const marks = { 4: "l1a", 6: "l1b", 9: "l2a", 11: "l2b" };
+  for (let i = 1; i < wp.length - 2; i++) {
+    if (marks[i]) MARK[marks[i]] = ROUTE.length - 1;
+    for (let k = 1; k <= 60; k++) ROUTE.push(catmull(wp[i - 1], wp[i], wp[i + 1], wp[i + 2], k / 60));
+  }
+}
+const ARC = [0];
+for (let i = 1; i < ROUTE.length; i++) ARC.push(ARC[i - 1] + Math.hypot(...sub(ROUTE[i], ROUTE[i - 1])));
+for (const k in MARK) MARK[k] = ARC[MARK[k]];
+const ROUTE_LEN = ARC[ARC.length - 1];
+
+function along(s) {
+  let lo = 0, hi = ARC.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ARC[m] <= s) lo = m; else hi = m; }
+  return mix(ROUTE[lo], ROUTE[hi], (s - ARC[lo]) / (ARC[hi] - ARC[lo] || 1));
+}
+
+function flyPath(t) {
+  const s = FLY_SPEED * t;
+  if (s < ROUTE_LEN) return along(s);
+  const u = (s - ROUTE_LEN) / FLY_SPEED;
+  return orbitPt(A_END + ORBIT_W * u, ORBIT_H + 0.3 * Math.sin(0.8 * u));
+}
+
+const GROW = 0.8, T_TOP = MARK.top / FLY_SPEED;
+const approach = parts.map((c, k) => {
+  if (!k) return 0;
+  let best = Infinity, when = T_TOP;
+  for (let t = 0; t <= T_TOP; t += 0.05) {
+    const a = 0.6 + SPIN * t, f = flyPath(t);
+    const x = c[0] * Math.cos(a) + c[2] * Math.sin(a), z = c[2] * Math.cos(a) - c[0] * Math.sin(a);
+    const dd = (x - f[0]) ** 2 + (c[1] - f[1]) ** 2 + (z - f[2]) ** 2;
+    if (dd < best) { best = dd; when = t; }
+  }
+  return when;
+});
+const baseTime = y => { for (let t = 0; t <= T_TOP; t += 0.05) if (flyPath(t)[1] + 0.7 >= y) return t; return T_TOP; };
+const ready = parts.map((c, k) => k ? Math.max(approach[k], baseTime(c[1] - 0.4)) : 0);
+const START_T = new Float32Array(parts.length);
+let prev = 0;
+ready.map((t, k) => k).slice(1).sort((a, b) => ready[a] - ready[b]).forEach(k => {
+  START_T[k] = prev = Math.max(baseTime(parts[k][1] - 0.4), prev + 0.07);
+});
+
+function poseFly(t) {
+  const beat = Math.sin(3 * Math.PI * t), flap = 0.15 + 0.55 * beat;
+  const pos = add(flyPath(t), [0, 0.06 * beat, 0]), f = unit(sub(flyPath(t + 0.05), flyPath(t)));
+  const sd = unit(cross([0, 1, 0.9], f)), up = cross(f, sd), cw = Math.cos(flap), sw = Math.sin(flap);
+  for (let j = 0, o = 0; j < FN; j++, o += 11) {
+    const side = FLY[o + 10];
+    let lx = FLY[o], ly = FLY[o + 1], lz = FLY[o + 2], nx = FLY[o + 3], ny = FLY[o + 4], nz = FLY[o + 5];
+    if (side) { ly = lx * sw; lx = side * lx * cw; nx = -side * sw; ny = cw; nz = 0; }
+    const wx = pos[0] + sd[0] * lx + up[0] * ly + f[0] * lz;
+    const wy = pos[1] + sd[1] * lx + up[1] * ly + f[1] * lz;
+    const wz = pos[2] + sd[2] * lx + up[2] * ly + f[2] * lz;
+    const mx = sd[0] * nx + up[0] * ny + f[0] * nz, my = sd[1] * nx + up[1] * ny + f[1] * nz, mz = sd[2] * nx + up[2] * ny + f[2] * nz;
+    FX[j] = wx; FY[j] = wy * CT - wz * ST; FZ[j] = wy * ST + wz * CT;
+    FNX[j] = mx; FNY[j] = my * CT - mz * ST; FNZ[j] = my * ST + mz * CT;
+  }
+}
+
+function plot(x, y, z, id) {
+  const depth = DIST - z, s = FOCAL / depth;
+  const sx = W / 2 + x * s, sy = H / 2 - (y + PAN) * s;
+  if (sx < 0 || sy < 0 || sx >= W || sy >= H) return;
+  const k = ((sy / CH) | 0) * COLS + ((sx / CW) | 0);
+  if (depth < ZB[k]) { ZB[k] = depth; WHO[k] = id; }
+}
+
+function paintCell(x, y, r, g, b, ch, glow) {
+  ctx.fillStyle = glow ? "rgb(110,110,110)" : `rgb(${r * FILL},${g * FILL},${b * FILL})`;
+  ctx.fillRect(x, y, CW, CH);
+  ctx.fillStyle = glow ? "#fff" : `rgb(${r},${g},${b})`;
+  ctx.fillText(ch, x, y + CH / 2);
+}
+
+function drawScene(turn, buildH, t) {
+  ZB.fill(Infinity);
+  WHO.fill(-1);
+  const cy = Math.cos(turn), sy = Math.sin(turn);
+  for (let i = 0, o = 0; i < N; i++, o += 12) {
+    const y = P[o + 1], k = P[o + 10];
+    if (k ? P[o + 11] + 0.5 * JIT[i] > (t - START_T[k]) / GROW : y + JIT[i] > buildH) continue;
+    const x = P[o] * cy + P[o + 2] * sy, z = P[o + 2] * cy - P[o] * sy;
+    plot(x, y * CT - z * ST, y * ST + z * CT, i);
+  }
+  for (let j = 0; j < FN; j++) plot(FX[j], FY[j], FZ[j], N + j);
+
+  for (let k = 0; k < COLS * ROWS; k++) {
+    const id = WHO[k];
+    if (id < 0) continue;
+    let nx, ny, nz, r, g, b, m, glow = false;
+    if (id < N) {
+      const o = id * 12, x = P[o + 3] * cy + P[o + 5] * sy, z = P[o + 5] * cy - P[o + 3] * sy, k = P[o + 10];
+      nx = x; ny = P[o + 4] * CT - z * ST; nz = P[o + 4] * ST + z * CT;
+      r = P[o + 6]; g = P[o + 7]; b = P[o + 8]; m = P[o + 9];
+      glow = k ? P[o + 11] + 0.5 * JIT[id] > (t - START_T[k]) / GROW - 0.12 : P[o + 1] + JIT[id] > buildH - 0.2;
+    } else {
+      const j = id - N, o = j * 11;
+      nx = FNX[j]; ny = FNY[j]; nz = FNZ[j];
+      r = FLY[o + 6]; g = FLY[o + 7]; b = FLY[o + 8]; m = FLY[o + 9];
+    }
+    if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    const col = k % COLS, row = (k / COLS) | 0, depth = ZB[k];
+    const near = Math.min(col > 0 ? ZB[k - 1] : Infinity, col < COLS - 1 ? ZB[k + 1] : Infinity,
+                          row > 0 ? ZB[k - COLS] : Infinity, row < ROWS - 1 ? ZB[k + COLS] : Infinity);
+    let light = AMBIENT[m] + (1 - AMBIENT[m]) * Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) + 0.25 * (1 - nz) ** 2;
+    light *= 1 - 0.5 * smooth(0.08, 0.3, depth - near);
+    const spec = 255 * SHINE[m] * Math.max(0, nx * HALF[0] + ny * HALF[1] + nz * HALF[2]) ** 24;
+    light *= 1.45;
+    r = r * light + spec; g = g * light + spec; b = b * light + spec;
+    const gray = (r + g + b) / 3;
+    r = clamp(gray + (r - gray) * 1.3, 0, 255); g = clamp(gray + (g - gray) * 1.3, 0, 255); b = clamp(gray + (b - gray) * 1.3, 0, 255);
+    const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+    if (lum < 10) continue;
+    const ch = nz < 0.3
+      ? (Math.abs(nx) > 2 * Math.abs(ny) ? "|" : Math.abs(ny) > 2 * Math.abs(nx) ? "-" : nx * ny > 0 ? "\\" : "/")
+      : RAMP[Math.min(RAMP.length - 1, (lum / 256 * RAMP.length) | 0)];
+    paintCell(col * CW, row * CH, r, g, b, ch, glow);
+  }
+}
+
+const WISH_FONT = '"Arial Black", "Helvetica Neue", Arial, sans-serif', WISH_TOKEN = "happy.name.day(Aďka)";
+function buildWish() {
+  const m = document.createElement("canvas");
+  m.width = COLS; m.height = ROWS;
+  const g = m.getContext("2d");
+  g.scale(1 / CW, 1 / CH);
+  g.textAlign = "center";
+  const line = (text, size, y) => {
+    g.font = `900 ${size}px ${WISH_FONT}`;
+    g.font = `900 ${Math.min(size, size * W * 0.9 / g.measureText(text).width)}px ${WISH_FONT}`;
+    g.fillText(text, W / 2, y);
+  };
+  line("happy name day", 112, 1545);
+  line("Aďka", 190, 1750);
+  const alpha = g.getImageData(0, 0, COLS, ROWS).data, stops = [[255, 242, 248], [250, 98, 168], [214, 14, 100]], cells = [];
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const cover = alpha[4 * i + 3] / 255;
+    if (cover < 0.3) continue;
+    const row = (i / COLS) | 0, col = i % COLS;
+    const t = Math.min(1.999, Math.max(0, (row * CH - 1450) / 300) * 2), f = t % 1;
+    const [a, b] = [stops[t | 0], stops[(t | 0) + 1]], edge = 0.55 + 0.45 * Math.min(1, (cover - 0.3) / 0.45);
+    const c = a.map((v, k) => (v + (b[k] - v) * f) * edge);
+    cells.push({ x: col * CW, y: row * CH, j: 30 * rand(), line: row * CH < 1590 ? 0 : 1, c,
+                 ch: WISH_TOKEN[(col + 5 * row) % WISH_TOKEN.length] });
+  }
+  return cells;
+}
+const wish = buildWish();
+
+function drawWish(t) {
+  const s = FLY_SPEED * t, front = (a, b) => s < a ? -Infinity : s > b ? Infinity : toScreen(along(s))[0] - 25;
+  const fronts = [front(MARK.l1a, MARK.l1b), front(MARK.l2a, MARK.l2b)];
+  for (const w of wish) {
+    const x = w.x + w.j, f = fronts[w.line];
+    if (x <= f) paintCell(w.x, w.y, w.c[0], w.c[1], w.c[2], w.ch, x > f - 40);
+  }
+}
+
+const STAR_COLORS = [[220, 228, 255], [255, 190, 220], [255, 240, 200]];
+const stars = Array.from({ length: 240 }, () => {
+  const size = Math.random();
+  return { x: ((Math.random() * COLS) | 0) * CW, y: ((Math.random() * ROWS) | 0) * CH, kind: size < 0.05 ? 2 : size < 0.3 ? 1 : 0,
+           ch: ".`'"[(Math.random() * 3) | 0], c: STAR_COLORS[(Math.random() * 3) | 0], speed: 0.6 + 2 * Math.random(), phase: 7 * Math.random() };
+});
+
+function drawStars(t) {
+  for (const s of stars) {
+    const a = 0.12 + 0.88 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase)) ** 3, [r, g, b] = s.c;
+    if (s.kind === 0) {
+      ctx.fillStyle = `rgb(${r * a},${g * a},${b * a})`;
+      ctx.fillText(s.ch, s.x, s.y + CH / 2);
+      continue;
+    }
+    paintCell(s.x, s.y, r * a, g * a, b * a, a > 0.6 ? "*" : "+", false);
+    if (s.kind < 2) continue;
+    const arm = Math.round(3 * a);
+    for (let i = 1; i <= arm; i++) {
+      const f = a * (1 - i / (arm + 1));
+      paintCell(s.x, s.y - i * CH, r * f, g * f, b * f, "|", false);
+      paintCell(s.x, s.y + i * CH, r * f, g * f, b * f, "|", false);
+    }
+    for (let i = 1; i <= Math.round(arm * 1.6); i++) {
+      const f = a * (1 - i / (arm * 1.6 + 1));
+      paintCell(s.x - i * CW, s.y, r * f, g * f, b * f, "-", false);
+      paintCell(s.x + i * CW, s.y, r * f, g * f, b * f, "-", false);
+    }
+  }
+}
+
+let playing = true, last = performance.now(), clock = 0, turn = 0.6, build = -10;
+function tick(now) {
+  if (playing) {
+    const dt = Math.min(now - last, 250) / 1000;
+    clock += dt;
+    turn += SPIN * dt;
+    ctx.fillStyle = "rgb(5,5,5)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.font = FONT;
+    ctx.textBaseline = "middle";
+    drawStars(clock);
+    poseFly(clock);
+    drawWish(clock);
+    if (FLY_SPEED * clock < MARK.top) build = Math.max(build, flyPath(clock)[1] + 0.7);
+    else build = Math.min(5, build + 1.5 * dt);
+    drawScene(turn, build, clock);
+  }
+  last = now;
+  requestAnimationFrame(tick);
+}
+canvas.addEventListener("click", () => { playing = !playing; });
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
