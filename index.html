@@ -11,17 +11,21 @@
 </style>
 </head>
 <body>
-<main><canvas id="c" width="1080" height="1920" aria-label="A butterfly builds a rotating bouquet of lilies and roses out of letters, then the text happy name day Aďka appears"></canvas></main>
+<main><canvas id="c" width="1080" height="1920" aria-label="Houseplant leaves unfurl around the screen and the view zooms past them; a butterfly builds a bouquet of lilies flower by flower, then writes happy name day Aďka"></canvas></main>
 <script>
 "use strict";
 const W = 1080, H = 1920, FONT = 'bold 10px Consolas, "Courier New", Menlo, monospace', FILL = 0.42;
+const FONT2 = 'bold 16px Consolas, "Courier New", Menlo, monospace', FILL2 = 0.34;
 const SPIN = 0.42;
 const DIST = 16, FOCAL = 2200, TILT = 0.38, PAN = 2.5, STEP = 0.034, TAU = Math.PI * 2;
+const T_ZOOM0 = 4, T_ZOOM1 = 6.2, FLY_DELAY = 5.4;
 
 const canvas = document.getElementById("c"), ctx = canvas.getContext("2d");
 ctx.font = FONT;
 const CW = Math.round(ctx.measureText("0").width) || 6, CH = 10;
-const COLS = Math.ceil(W / CW), ROWS = Math.ceil(H / CH);
+ctx.font = FONT2;
+const CW2 = Math.round(ctx.measureText("0").width) || 10, CH2 = 16;
+const COLS = Math.ceil(W / CW), ROWS = Math.ceil(H / CH), COLS2 = Math.ceil(W / CW2), ROWS2 = Math.ceil(H / CH2);
 
 function mulberry32(a) {
   return () => {
@@ -71,6 +75,10 @@ const RIB_LIGHT = [255, 251, 242], RIB_DARK = [175, 155, 125];
 const WING_IN = [90, 200, 255], WING_OUT = [28, 92, 224], WING_EDGE = [18, 22, 48], WING_SPOT = [235, 240, 255];
 const BODY_COL = [44, 36, 48], BLOOM_WHITE = [255, 255, 248], BLOOM_CREAM = [255, 240, 214];
 const WHEAT_LIGHT = [245, 200, 90], WHEAT_DARK = [180, 125, 35], STEM_GREEN = [70, 140, 60];
+const VELVET = [[46, 98, 58], [16, 46, 28]], VEIN = [226, 236, 214], HEART_LIGHT = [104, 176, 72], HEART_DARK = [36, 104, 40];
+const MARANTA_LIGHT = [150, 196, 108], MARANTA_DARK = [32, 84, 44], MARANTA_VEIN = [205, 62, 76];
+const SILVER = [178, 208, 188], SILVER_VEIN = [36, 86, 58], STRIPE_LIGHT = [136, 194, 112], STRIPE_DARK = [38, 98, 50];
+const VINE = [118, 70, 92], HEARTLET = [150, 176, 156], HEARTLET_DARK = [44, 74, 56];
 const DANDY_LIGHT = [255, 212, 40], DANDY_DEEP = [235, 140, 10], SEED_WHITE = [250, 250, 245], SEED_HAIR = [130, 130, 122], SEED_CORE = [120, 70, 40];
 
 const C = [0, 0.4, 0], DOME_R = 2.1, DOME_H = 1.45;
@@ -80,7 +88,7 @@ const PAPER_R = [1.0, 0.75, 0.5, 0.42, 0.45, 1.25, 1.95, 2.4, 2.65];
 const pts = [], parts = [null];
 let part = 0, partFrom = C, partSize = 1;
 function begin(from, size, center) {
-  parts.push(center);
+  parts.push({ c: center, from });
   part = parts.length - 1; partFrom = from; partSize = size;
 }
 const put = (p, n, c, m) => pts.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], m, part,
@@ -152,6 +160,45 @@ const dome = (d, lift = 0) => {
   const n = unit([d[0] / DOME_R, d[1] / DOME_H, d[2] / DOME_R]);
   return [add(add(C, [d[0] * DOME_R, d[1] * DOME_H, d[2] * DOME_R]), mul(n, lift)), n];
 };
+
+const LEAF_SHAPES = {  // width peak exponent, half width, basal lobe length, notch exponent
+  velvet: [0.45, 0.3, 0.28, 1], heart: [0.5, 0.33, 0.18, 1.6], silver: [0.55, 0.29, 0.16, 1.6], maranta: [0.75, 0.25, 0, 0], stripe: [0.85, 0.18, 0, 0],
+};
+const frac = x => x - Math.floor(x);
+
+// Houseplant leaf in leaf lengths: A along the midrib (0 = stalk, 1 = tip), B across.
+// leafShape gives 0 on the midrib .. 1 at the edge, or null outside the leaf.
+function leafShape(kind, A, B) {
+  const [p, w, lobe, notch] = LEAF_SHAPES[kind], t = (A + lobe) / (1 + lobe);
+  if (t <= 0 || t >= 1) return null;
+  const half = w * Math.sin(Math.PI * t ** p), aB = Math.abs(B);
+  if (A < 0 && aB < half * (-A / lobe) ** notch) return null;
+  return aB <= half ? aB / half : null;
+}
+
+function leafPattern(kind, A, B, q) {
+  const aB = Math.abs(B);
+  if (kind === "velvet") {
+    const base = mix(VELVET[1], VELVET[0], 0.35 + 0.4 * (1 - q));
+    if ((aB < 0.016 + 0.012 * (1 - A) && A > -0.1) || (frac((A - 0.75 * aB) * 6) < 0.07 && q < 0.92)) return VEIN;
+    return q > 0.94 ? mix(base, VEIN, 0.6) : base;
+  }
+  if (kind === "heart") {
+    const base = mix(HEART_DARK, HEART_LIGHT, 0.3 + 0.5 * (1 - q) * (0.6 + 0.4 * A));
+    return aB < 0.012 ? mix(base, [190, 220, 150], 0.5) : frac((A - 0.6 * aB) * 5) < 0.06 ? mix(base, HEART_LIGHT, 0.4) : base;
+  }
+  if (kind === "silver") {
+    if (aB < 0.02 || frac((A - 0.7 * aB) * 6) < 0.12) return SILVER_VEIN;
+    return q > 0.9 ? mix(SILVER_VEIN, SILVER, 0.4) : mix(SILVER, [220, 235, 225], 0.3 * (1 - q));
+  }
+  if (kind === "maranta") {
+    if (aB < 0.01) return MARANTA_VEIN;
+    if (q > 0.88 || (frac(A * 5) < 0.42 && q > 0.18 && q < 0.72)) return MARANTA_DARK;
+    return frac((A - 0.9 * aB) * 10) < 0.08 ? mix(MARANTA_LIGHT, MARANTA_VEIN, 0.6) : MARANTA_LIGHT;
+  }
+  if (aB < 0.008) return STRIPE_LIGHT;
+  return q > 0.9 || frac((A - 1.2 * aB) * 9) < 0.5 ? STRIPE_DARK : STRIPE_LIGHT;
+}
 
 function leaf(dir, len, wid, teeth) {
   const [base, out] = dome(dir), side = unit(cross([0, 1, 0], out)), lift = cross(out, side);
@@ -328,6 +375,10 @@ const FLY = Float32Array.from(fly), FN = fly.length / 11;
 const FX = new Float32Array(FN), FY = new Float32Array(FN), FZ = new Float32Array(FN);
 const FNX = new Float32Array(FN), FNY = new Float32Array(FN), FNZ = new Float32Array(FN);
 const ZB = new Float32Array(COLS * ROWS), WHO = new Int32Array(COLS * ROWS);
+const ZB2 = new Float32Array(COLS2 * ROWS2), WHO2 = new Int32Array(COLS2 * ROWS2);
+const PAPER_IDS = [], FINE_IDS = [];  // paper and ribbon use the coarse character grid
+for (let i = 0; i < N; i++) (P[i * 12 + 9] === PAPER || P[i * 12 + 9] === RIBBON ? PAPER_IDS : FINE_IDS).push(i);
+const PF = Float32Array.from(parts.flatMap(p => p ? p.from : [0, 0, 0]));
 const LIGHT = unit([-0.45, 0.65, 0.6]), HALF = unit([LIGHT[0], LIGHT[1], LIGHT[2] + 1]);
 const CT = Math.cos(TILT), ST = Math.sin(TILT);
 
@@ -384,30 +435,31 @@ function along(s) {
 }
 
 function flyPath(t) {
-  const s = FLY_SPEED * t;
+  const s = FLY_SPEED * Math.max(0, t - FLY_DELAY);
   if (s < ROUTE_LEN) return along(s);
   const u = (s - ROUTE_LEN) / FLY_SPEED;
   return orbitPt(A_END + ORBIT_W * u, ORBIT_H + 0.3 * Math.sin(0.8 * u));
 }
 
-const GROW = 0.8, T_TOP = MARK.top / FLY_SPEED;
-const approach = parts.map((c, k) => {
+// Each flower starts growing when the butterfly passes it, never before the bouquet below it is built
+const GROW = 1.0, T_TOP = FLY_DELAY + MARK.top / FLY_SPEED;
+const approach = parts.map((p, k) => {
   if (!k) return 0;
   let best = Infinity, when = T_TOP;
-  for (let t = 0; t <= T_TOP; t += 0.05) {
-    const a = 0.6 + SPIN * t, f = flyPath(t);
+  for (let t = FLY_DELAY; t <= T_TOP; t += 0.05) {
+    const a = 0.6 + SPIN * t, f = flyPath(t), c = p.c;
     const x = c[0] * Math.cos(a) + c[2] * Math.sin(a), z = c[2] * Math.cos(a) - c[0] * Math.sin(a);
     const dd = (x - f[0]) ** 2 + (c[1] - f[1]) ** 2 + (z - f[2]) ** 2;
     if (dd < best) { best = dd; when = t; }
   }
   return when;
 });
-const baseTime = y => { for (let t = 0; t <= T_TOP; t += 0.05) if (flyPath(t)[1] + 0.7 >= y) return t; return T_TOP; };
-const ready = parts.map((c, k) => k ? Math.max(approach[k], baseTime(c[1] - 0.4)) : 0);
+const baseTime = y => { for (let t = FLY_DELAY; t <= T_TOP; t += 0.05) if (flyPath(t)[1] + 0.7 >= y) return t; return T_TOP; };
+const ready = parts.map((p, k) => k ? Math.max(approach[k], baseTime(p.c[1] - 0.4)) : 0);
 const START_T = new Float32Array(parts.length);
 let prev = 0;
 ready.map((t, k) => k).slice(1).sort((a, b) => ready[a] - ready[b]).forEach(k => {
-  START_T[k] = prev = Math.max(baseTime(parts[k][1] - 0.4), prev + 0.07);
+  START_T[k] = prev = Math.max(baseTime(parts[k].c[1] - 0.4), prev + 0.07);
 });
 
 function poseFly(t) {
@@ -427,51 +479,40 @@ function poseFly(t) {
   }
 }
 
-function plot(x, y, z, id) {
+function plot(x, y, z, id, zb, who, cw, ch, cols) {
   const depth = DIST - z, s = FOCAL / depth;
   const sx = W / 2 + x * s, sy = H / 2 - (y + PAN) * s;
   if (sx < 0 || sy < 0 || sx >= W || sy >= H) return;
-  const k = ((sy / CH) | 0) * COLS + ((sx / CW) | 0);
-  if (depth < ZB[k]) { ZB[k] = depth; WHO[k] = id; }
+  if (zb === ZB && ZB2[((sy / CH2) | 0) * COLS2 + ((sx / CW2) | 0)] < depth - 0.05) return;  // behind the paper
+  const k = ((sy / ch) | 0) * cols + ((sx / cw) | 0);
+  if (depth < zb[k]) { zb[k] = depth; who[k] = id; }
 }
 
-function paintCell(x, y, r, g, b, ch, glow) {
-  ctx.fillStyle = glow ? "rgb(110,110,110)" : `rgb(${r * FILL},${g * FILL},${b * FILL})`;
-  ctx.fillRect(x, y, CW, CH);
-  ctx.fillStyle = glow ? "#fff" : `rgb(${r},${g},${b})`;
-  ctx.fillText(ch, x, y + CH / 2);
+function paintCell(x, y, r, g, b, ch, glow, c = ctx, w = CW, h = CH, fill = FILL) {
+  c.fillStyle = glow ? "rgb(110,110,110)" : `rgb(${r * fill},${g * fill},${b * fill})`;
+  c.fillRect(x, y, w, h);
+  c.fillStyle = glow ? "#fff" : `rgb(${r},${g},${b})`;
+  c.fillText(ch, x, y + h / 2);
 }
 
-function drawScene(turn, buildH, t) {
-  ZB.fill(Infinity);
-  WHO.fill(-1);
-  const cy = Math.cos(turn), sy = Math.sin(turn);
-  for (let i = 0, o = 0; i < N; i++, o += 12) {
-    const y = P[o + 1], k = P[o + 10];
-    if (k ? P[o + 11] + 0.5 * JIT[i] > (t - START_T[k]) / GROW : y + JIT[i] > buildH) continue;
-    const x = P[o] * cy + P[o + 2] * sy, z = P[o + 2] * cy - P[o] * sy;
-    plot(x, y * CT - z * ST, y * ST + z * CT, i);
-  }
-  for (let j = 0; j < FN; j++) plot(FX[j], FY[j], FZ[j], N + j);
-
-  for (let k = 0; k < COLS * ROWS; k++) {
-    const id = WHO[k];
+function shadeLayer(zb, who, cols, rows, cw, ch, fill, cy, sy) {
+  for (let k = 0; k < cols * rows; k++) {
+    const id = who[k];
     if (id < 0) continue;
-    let nx, ny, nz, r, g, b, m, glow = false;
+    let nx, ny, nz, r, g, b, m;
     if (id < N) {
-      const o = id * 12, x = P[o + 3] * cy + P[o + 5] * sy, z = P[o + 5] * cy - P[o + 3] * sy, k = P[o + 10];
+      const o = id * 12, x = P[o + 3] * cy + P[o + 5] * sy, z = P[o + 5] * cy - P[o + 3] * sy;
       nx = x; ny = P[o + 4] * CT - z * ST; nz = P[o + 4] * ST + z * CT;
       r = P[o + 6]; g = P[o + 7]; b = P[o + 8]; m = P[o + 9];
-      glow = k ? P[o + 11] + 0.5 * JIT[id] > (t - START_T[k]) / GROW - 0.12 : P[o + 1] + JIT[id] > buildH - 0.2;
     } else {
       const j = id - N, o = j * 11;
       nx = FNX[j]; ny = FNY[j]; nz = FNZ[j];
       r = FLY[o + 6]; g = FLY[o + 7]; b = FLY[o + 8]; m = FLY[o + 9];
     }
     if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
-    const col = k % COLS, row = (k / COLS) | 0, depth = ZB[k];
-    const near = Math.min(col > 0 ? ZB[k - 1] : Infinity, col < COLS - 1 ? ZB[k + 1] : Infinity,
-                          row > 0 ? ZB[k - COLS] : Infinity, row < ROWS - 1 ? ZB[k + COLS] : Infinity);
+    const col = k % cols, row = (k / cols) | 0, depth = zb[k];
+    const near = Math.min(col > 0 ? zb[k - 1] : Infinity, col < cols - 1 ? zb[k + 1] : Infinity,
+                          row > 0 ? zb[k - cols] : Infinity, row < rows - 1 ? zb[k + cols] : Infinity);
     let light = AMBIENT[m] + (1 - AMBIENT[m]) * Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) + 0.25 * (1 - nz) ** 2;
     light *= 1 - 0.5 * smooth(0.08, 0.3, depth - near);
     const spec = 255 * SHINE[m] * Math.max(0, nx * HALF[0] + ny * HALF[1] + nz * HALF[2]) ** 24;
@@ -481,11 +522,42 @@ function drawScene(turn, buildH, t) {
     r = clamp(gray + (r - gray) * 1.3, 0, 255); g = clamp(gray + (g - gray) * 1.3, 0, 255); b = clamp(gray + (b - gray) * 1.3, 0, 255);
     const lum = 0.3 * r + 0.59 * g + 0.11 * b;
     if (lum < 10) continue;
-    const ch = nz < 0.3
+    const glyph = nz < 0.3
       ? (Math.abs(nx) > 2 * Math.abs(ny) ? "|" : Math.abs(ny) > 2 * Math.abs(nx) ? "-" : nx * ny > 0 ? "\\" : "/")
       : RAMP[Math.min(RAMP.length - 1, (lum / 256 * RAMP.length) | 0)];
-    paintCell(col * CW, row * CH, r, g, b, ch, glow);
+    paintCell(col * cw, row * ch, r, g, b, glyph, false, ctx, cw, ch, fill);
   }
+}
+
+// The bouquet builds from the bottom as the butterfly climbs; every flower grows out of its own base
+function drawScene(turn, build, t) {
+  ZB.fill(Infinity); WHO.fill(-1); ZB2.fill(Infinity); WHO2.fill(-1);
+  const cy = Math.cos(turn), sy = Math.sin(turn);
+  for (const i of PAPER_IDS) {
+    const o = i * 12, y = P[o + 1];
+    if (y + JIT[i] > build) continue;
+    const x = P[o] * cy + P[o + 2] * sy, z = P[o + 2] * cy - P[o] * sy;
+    plot(x, y * CT - z * ST, y * ST + z * CT, i, ZB2, WHO2, CW2, CH2, COLS2);
+  }
+  for (const i of FINE_IDS) {
+    const o = i * 12, k = P[o + 10];
+    let px = P[o], py = P[o + 1], pz = P[o + 2];
+    if (!k) {
+      if (py + JIT[i] > build) continue;
+    } else {
+      const g = (t - START_T[k]) / GROW;
+      if (g <= 0) continue;
+      const e = ease(g), f = k * 3;
+      px = PF[f] + (px - PF[f]) * e; py = PF[f + 1] + (py - PF[f + 1]) * e; pz = PF[f + 2] + (pz - PF[f + 2]) * e;
+    }
+    const x = px * cy + pz * sy, z = pz * cy - px * sy;
+    plot(x, py * CT - z * ST, py * ST + z * CT, i, ZB, WHO, CW, CH, COLS);
+  }
+  for (let j = 0; j < FN; j++) plot(FX[j], FY[j], FZ[j], N + j, ZB, WHO, CW, CH, COLS);
+  ctx.font = FONT2;
+  shadeLayer(ZB2, WHO2, COLS2, ROWS2, CW2, CH2, FILL2, cy, sy);
+  ctx.font = FONT;
+  shadeLayer(ZB, WHO, COLS, ROWS, CW, CH, FILL, cy, sy);
 }
 
 const WISH_FONT = '"Arial Black", "Helvetica Neue", Arial, sans-serif', WISH_TOKEN = "happy.name.day(Aďka)";
@@ -518,7 +590,7 @@ function buildWish() {
 const wish = buildWish();
 
 function drawWish(t) {
-  const s = FLY_SPEED * t, front = (a, b) => s < a ? -Infinity : s > b ? Infinity : toScreen(along(s))[0] - 25;
+  const s = FLY_SPEED * Math.max(0, t - FLY_DELAY), front = (a, b) => s < a ? -Infinity : s > b ? Infinity : toScreen(along(s))[0] - 25;
   const fronts = [front(MARK.l1a, MARK.l1b), front(MARK.l2a, MARK.l2b)];
   for (const w of wish) {
     const x = w.x + w.j, f = fronts[w.line];
@@ -557,6 +629,63 @@ function drawStars(t) {
   }
 }
 
+// Houseplant leaves unfurling from the screen edges, drawn straight into the character grid
+const FRAME_LEAVES = [], FRAME_VINES = [[260, 2 * rand(), 300], [540, 2 * rand(), 220], [820, 2 * rand(), 320]];  // vines: x, start s, length px
+{
+  const kinds = Object.keys(LEAF_SHAPES), total = 2 * (W + H);
+  const edge = s => s < W ? [s, 0, 90] : s < W + H ? [W, s - W, 180] : s < 2 * W + H ? [2 * W + H - s, H, 270] : [0, total - s, 0];
+  const add = (s, deg, len, kind) => {
+    const [x, y, inDeg] = edge(s), out = 5 + 25 * rand(), r = inDeg * Math.PI / 180;
+    FRAME_LEAVES.push([x - Math.cos(r) * out, y - Math.sin(r) * out, inDeg + deg, len, kind, 2.4 * rand(), (rand() - 0.5) * 0.5]);
+  };
+  for (const s of [0, W, W + H, 2 * W + H]) add(s, -45 + (rand() - 0.5) * 30, 180 + 50 * rand(), "velvet");
+  for (let i = 0; i < 70; i++) add(rand() * total, (rand() - 0.5) * 150, 80 + 100 * rand() ** 1.3, kinds[(rand() * kinds.length) | 0]);
+}
+const LEAF_GROW = 1.2, ease = g => 1 - (1 - clamp(g, 0, 1)) ** 3;
+const dirChar = deg => "-\\|/"[Math.floor(((((deg + 22.5) % 180) + 180) % 180) / 45)];
+
+function paintLeaf([bx, by, deg, L0, kind, , bend], g, c) {
+  const L = L0 * g, wid = 0.35 + 0.65 * g, th = deg * Math.PI / 180;
+  const d = [Math.cos(th), Math.sin(th)], n = [-Math.sin(th), Math.cos(th)], lit = -(n[0] + n[1]) * Math.SQRT1_2, R = 1.1 * L;
+  for (let row = Math.max(0, Math.floor((by - R) / CH)); row <= Math.min(ROWS - 1, (by + R) / CH); row++)
+    for (let col = Math.max(0, Math.floor((bx - R) / CW)); col <= Math.min(COLS - 1, (bx + R) / CW); col++) {
+      const rx = col * CW + CW / 2 - bx, ry = row * CH + CH / 2 - by, A = (rx * d[0] + ry * d[1]) / L;
+      const B = (rx * n[0] + ry * n[1]) / (L * wid) - bend * A * A, q = leafShape(kind, A, B);
+      if (q === null) continue;
+      const shade = (0.95 + 0.3 * clamp(B * 6, -1, 1) * lit) * (q > 0.85 ? 0.75 : 1) * 1.2;
+      const k = leafPattern(kind, A, B, q).map(v => Math.min(255, v * shade)), lum = 0.3 * k[0] + 0.59 * k[1] + 0.11 * k[2];
+      const glyph = q > 0.88 || (Math.abs(B) < 0.012 && A > 0) ? dirChar(deg) : RAMP[Math.min(RAMP.length - 1, (lum / 256 * RAMP.length) | 0)];
+      paintCell(col * CW, row * CH, k[0], k[1], k[2], glyph, false, c);
+    }
+}
+
+function paintVine([x0, , len], g, c) {
+  for (let y = 0, i = 0; y < len * g; y += CH, i++) {
+    const x = Math.round((x0 + 14 * Math.sin(y / 45)) / CW) * CW, slope = Math.cos(y / 45) * 14 / 45;
+    paintCell(x, y, VINE[0], VINE[1], VINE[2], Math.abs(slope) < 0.15 ? "|" : slope > 0 ? "\\" : "/", false, c);
+    if (i % 3 === 1) {
+      const left = (i / 3 | 0) % 2, k = left ? HEARTLET : [196, 120, 164];
+      paintCell(x + (left ? -2 : 1) * CW, y, k[0], k[1], k[2], "<", false, c);
+      paintCell(x + (left ? -1 : 2) * CW, y, k[0], k[1], k[2], "3", false, c);
+    }
+  }
+}
+
+const leafCache = document.createElement("canvas"), leafCtx = leafCache.getContext("2d"), grown = new Set();
+leafCache.width = W; leafCache.height = H;
+
+function drawFrame(t) {
+  const items = [...FRAME_LEAVES.map(l => [l, l[5], paintLeaf]), ...FRAME_VINES.map(v => [v, v[1], paintVine])];
+  for (const [item, start, paint] of items) if (t >= start + LEAF_GROW && !grown.has(item)) {
+    grown.add(item);
+    leafCtx.font = FONT; leafCtx.textBaseline = "middle";
+    paint(item, 1, leafCtx);
+  }
+  const zoom = 1 + 0.6 * smooth(T_ZOOM0, T_ZOOM1, t);  // the frame zooms past the edges before the bouquet arrives
+  if (zoom < 1.6) ctx.drawImage(leafCache, W / 2 * (1 - zoom), H / 2 * (1 - zoom), W * zoom, H * zoom);
+  for (const [item, start, paint] of items) if (t > start && !grown.has(item)) paint(item, ease((t - start) / LEAF_GROW), ctx);
+}
+
 let playing = true, last = performance.now(), clock = 0, turn = 0.6, build = -10;
 function tick(now) {
   if (playing) {
@@ -568,9 +697,10 @@ function tick(now) {
     ctx.font = FONT;
     ctx.textBaseline = "middle";
     drawStars(clock);
+    drawFrame(clock);
     poseFly(clock);
     drawWish(clock);
-    if (FLY_SPEED * clock < MARK.top) build = Math.max(build, flyPath(clock)[1] + 0.7);
+    if (clock < T_TOP) { if (clock > FLY_DELAY) build = Math.max(build, flyPath(clock)[1] + 0.7); }
     else build = Math.min(5, build + 1.5 * dt);
     drawScene(turn, build, clock);
   }
